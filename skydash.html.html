@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sky Dash — One‑File HTML Game</title>
+  <style>
+    :root{
+      --bg1:#0f1020; --bg2:#1b2451; --acc:#70f3ff; --acc2:#ffe66d; --danger:#ff5d73; --ok:#71ff9d;
+      --panel:rgba(255,255,255,.08); --glass:rgba(255,255,255,.12);
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Inter,Ubuntu,sans-serif;background:radial-gradient(1200px 600px at 70% -10%,#20337a22 0%,transparent 60%), linear-gradient(160deg,var(--bg1),var(--bg2));color:#eef}
+    .wrap{display:grid;place-items:center;height:100%;padding:16px}
+
+    .game-card{width:min(820px,95vw);background:var(--panel);backdrop-filter:blur(8px);border:1px solid #ffffff22;border-radius:18px;box-shadow:0 30px 80px #0007;overflow:hidden}
+    header{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid #ffffff1a;background:linear-gradient(180deg,#ffffff1a,#ffffff05)}
+    .title{display:flex;gap:10px;align-items:center}
+    .dot{width:10px;height:10px;border-radius:50%;background:var(--acc);box-shadow:0 0 14px var(--acc)}
+    h1{font-size:18px;letter-spacing:.4px;margin:0}
+    .controls{display:flex;gap:8px;align-items:center}
+    button{appearance:none;border:0;background:var(--glass);border:1px solid #ffffff22;color:#eef;padding:8px 12px;border-radius:12px;cursor:pointer;font-weight:600;transition:.15s transform,.15s background,.2s filter}
+    button:hover{background:#ffffff26}
+    button:active{transform:translateY(1px)}
+    .pill{font-size:12px;padding:6px 10px}
+
+    .hud{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+    .tag{padding:6px 10px;border-radius:999px;background:#ffffff14;border:1px solid #ffffff25;font-size:12px}
+    .tag strong{color:var(--acc2)}
+
+    .canvas-wrap{position:relative;background:linear-gradient(180deg,#0a0d1f,#141b3a);aspect-ratio:16/9;width:100%;}
+    canvas{display:block;width:100%;height:100%;}
+
+    .overlay{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:#eef}
+    .card{background:var(--glass);border:1px solid #ffffff22;border-radius:16px;padding:18px;max-width:560px;box-shadow:0 20px 60px #0006}
+    .card h2{margin:.2rem 0 0;font-size:22px}
+    .card p{opacity:.9}
+    kbd{background:#0008;border:1px solid #fff2;border-radius:6px;padding:2px 6px;font-weight:700}
+    .hidden{display:none}
+
+    footer{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-top:1px solid #ffffff1a;font-size:12px;opacity:.9}
+    a{color:var(--acc)}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="game-card">
+      <header>
+        <div class="title"><span class="dot"></span><h1>Sky Dash</h1></div>
+        <div class="controls">
+          <button id="btnStart" class="pill">▶ Start</button>
+          <button id="btnPause" class="pill">⏸ Pause</button>
+          <button id="btnMute" class="pill" aria-pressed="false">🔊 Sound</button>
+        </div>
+      </header>
+
+      <div class="hud" style="padding:10px 14px;">
+        <div class="tag">Score: <strong id="score">0</strong></div>
+        <div class="tag">Best: <strong id="best">0</strong></div>
+        <div class="tag">Lives: <strong id="lives">3</strong></div>
+        <div class="tag">Speed: <strong id="speed">1.0x</strong></div>
+        <div class="tag">Controls: <kbd>←</kbd> <kbd>→</kbd> or drag</div>
+      </div>
+
+      <div class="canvas-wrap" id="cwrap">
+        <canvas id="game" width="960" height="540"></canvas>
+        <div class="overlay" id="overlay">
+          <div class="card">
+            <h2>Guide your ship • Dodge the red, collect the gold!</h2>
+            <p>Use <kbd>←</kbd>/<kbd>→</kbd> or drag on mobile. Grab <strong>orbs</strong> for points, avoid <strong>hazards</strong>. Survive as long as you can — the speed ramps up!</p>
+            <button id="btnPlayBig" class="pill" style="font-size:16px">Start Game</button>
+          </div>
+        </div>
+      </div>
+
+      <footer>
+        <div>Made with &lt;canvas&gt; — single HTML file.</div>
+        <div>Tip: Press <kbd>P</kbd> to pause • <kbd>M</kbd> to mute</div>
+      </footer>
+    </div>
+  </div>
+
+  <script>
+  // ===== Utility & Audio =====
+  const clamp = (n,min,max)=>Math.max(min,Math.min(max,n));
+  const lerp = (a,b,t)=>a+(b-a)*t;
+
+  // Lightweight sound system using WebAudio beeps (no external files)
+  let audioCtx=null, muted=false;
+  function beep({freq=440, type='sine', dur=.12, vol=.2, attack=0.005, release=0.08}){
+    if(muted) return; if(!audioCtx) audioCtx=new(window.AudioContext||window.webkitAudioContext)();
+    const t0=audioCtx.currentTime; const osc=audioCtx.createOscillator(); const gain=audioCtx.createGain();
+    osc.type=type; osc.frequency.setValueAtTime(freq,t0);
+    gain.gain.setValueAtTime(0,t0); gain.gain.linearRampToValueAtTime(vol,t0+attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001,t0+dur+release);
+    osc.connect(gain).connect(audioCtx.destination); osc.start(t0); osc.stop(t0+dur+release+0.02);
+  }
+  const sfx={
+    coin:()=>beep({freq:880,type:'triangle',dur:.09,vol:.18}),
+    hit:()=>{beep({freq:160,type:'sawtooth',dur:.12,vol:.25}); setTimeout(()=>beep({freq:120,type:'square',dur:.1,vol:.22}),70)},
+    start:()=>{beep({freq:523,type:'triangle',dur:.08}); setTimeout(()=>beep({freq:659,type:'triangle',dur:.08}),90); setTimeout(()=>beep({freq:784,type:'triangle',dur:.12}),180)},
+    level:()=>beep({freq:980,type:'sine',dur:.1,vol:.16}),
+    pause:()=>beep({freq:300,type:'sine',dur:.05,vol:.12}),
+  };
+
+  // ===== Game State =====
+  const canvas=document.getElementById('game'), ctx=canvas.getContext('2d');
+  const overlay=document.getElementById('overlay');
+  const scoreEl=document.getElementById('score');
+  const bestEl=document.getElementById('best');
+  const livesEl=document.getElementById('lives');
+  const speedEl=document.getElementById('speed');
+  const btnStart=document.getElementById('btnStart');
+  const btnPause=document.getElementById('btnPause');
+  const btnMute=document.getElementById('btnMute');
+  const btnPlayBig=document.getElementById('btnPlayBig');
+  const cw=document.getElementById('cwrap');
+
+  let W=canvas.width, H=canvas.height, dpr=window.devicePixelRatio||1;
+  function resize(){
+    const rect=cw.getBoundingClientRect();
+    const scale=window.devicePixelRatio||1; canvas.width=rect.width*scale; canvas.height=rect.height*scale;
+    W=canvas.width; H=canvas.height; dpr=scale; ctx.setTransform(1,0,0,1,0,0); ctx.scale(dpr,dpr);
+  }
+  new ResizeObserver(resize).observe(cw); resize();
+
+  let running=false, paused=false;
+  let score=0, best=+localStorage.getItem('skydash-best')||0; bestEl.textContent=best;
+  let lives=3; let speed=1; let tSpawn=0; let spawnInt=900; // ms
+  const player={x:W/2, y:0, size:26, vx:0};
+  const stars=[]; const items=[]; // items: {x,y,r,type:'coin'|'haz'}
+
+  function reset(){
+    score=0; lives=3; speed=1; spawnInt=900; tSpawn=0; items.length=0; stars.length=0; paused=false;
+    player.x=W/2; player.y=H-80; player.vx=0; for(let i=0;i<100;i++) stars.push(newStar());
+    updateHUD();
+  }
+
+  function newStar(){
+    return {x:Math.random()*W, y:Math.random()*H, s:Math.random()*2+0.5, v:Math.random()*0.6+0.2};
+  }
+
+  function spawnItem(){
+    const type=Math.random()<.7? 'coin':'haz';
+    const r= type==='coin'? (10+Math.random()*10):(12+Math.random()*14);
+    const x=20+r+Math.random()*(W/dpr-40-2*r);
+    items.push({x,y:-r,r,type,vy:(1.2+Math.random()*0.8)*speed});
+  }
+
+  // ===== Input =====
+  const keys={};
+  window.addEventListener('keydown',e=>{keys[e.key]=true; if(e.key==='p'||e.key==='P') togglePause(); if(e.key==='m'||e.key==='M') toggleMute();});
+  window.addEventListener('keyup',e=>{keys[e.key]=false});
+
+  // Touch/Pointer drag
+  let dragging=false;
+  canvas.addEventListener('pointerdown',e=>{dragging=true; moveToEvent(e)});
+  window.addEventListener('pointerup',()=>dragging=false);
+  canvas.addEventListener('pointermove',e=>{ if(dragging) moveToEvent(e)});
+  function moveToEvent(e){
+    const rect=canvas.getBoundingClientRect();
+    const x=(e.clientX-rect.left)/rect.width*(W/dpr);
+    player.x=clamp(x,20,W/dpr-20);
+  }
+
+  // ===== Loop =====
+  let last=0;
+  function loop(ts){
+    if(!running){return}
+    if(!last) last=ts; const dt=ts-last; last=ts; if(paused){ requestAnimationFrame(loop); return; }
+
+    // logic
+    const AX= (keys['ArrowLeft']||keys['a']||keys['A'])? -1 : (keys['ArrowRight']||keys['d']||keys['D'])? 1 : 0;
+    player.vx = lerp(player.vx, AX*8*speed, 0.2);
+    player.x = clamp(player.x + player.vx, 20, W/dpr-20);
+
+    // stars parallax
+    ctx.clearRect(0,0,W,H);
+    ctx.save();
+    // background stars
+    ctx.globalAlpha=0.9; ctx.fillStyle='#0b0f28'; ctx.fillRect(0,0,W/dpr,H/dpr);
+    ctx.globalAlpha=1;
+    ctx.fillStyle='#ffffffaa';
+    for(let s of stars){ s.y+=s.v*speed; if(s.y>H/dpr){Object.assign(s,newStar(),{y:-2})} ctx.fillRect(s.x,s.y,s.s, s.s)}
+
+    // spawn items
+    tSpawn+=dt; if(tSpawn>spawnInt){ tSpawn=0; spawnItem(); if(spawnInt>380) spawnInt-=12; }
+
+    // draw items and check collisions
+    for(let i=items.length-1;i>=0;i--){
+      const it=items[i]; it.y+=it.vy*speed;
+      // draw
+      if(it.type==='coin'){
+        drawOrb(it.x,it.y,it.r,'#ffd76f','#fff7da');
+      }else{ drawHaz(it.x,it.y,it.r,'#ff5d73','#ffadbc'); }
+      // offscreen
+      if(it.y-it.r>H/dpr){ items.splice(i,1); continue; }
+      // collision circle vs player rect
+      if(circleRectOverlap(it.x,it.y,it.r, player.x-18, player.y-12, 36, 24)){
+        if(it.type==='coin'){ score++; sfx.coin(); items.splice(i,1);} else { hit(); items.splice(i,1);} updateHUD(); }
+    }
+
+    // difficulty ramp
+    speed = 1 + Math.min(2.5, Math.floor(score/8)*0.15 + (Date.now()%60000)/60000*0.02);
+    speedEl.textContent = speed.toFixed(1)+'x';
+
+    // player
+    drawShip(player.x, player.y);
+
+    ctx.restore();
+
+    requestAnimationFrame(loop);
+  }
+
+  function hit(){
+    lives--; sfx.hit(); flash('#ff5d7355'); if(lives<=0) endGame(); else updateHUD();
+  }
+
+  function endGame(){
+    running=false; overlay.classList.remove('hidden');
+    const msg=document.createElement('div'); msg.className='card';
+    const crown = score>best? ' 👑 New Best!' : '';
+    if(score>best){ best=score; localStorage.setItem('skydash-best',best); }
+    msg.innerHTML=`<h2>Game Over</h2><p>Score: <strong>${score}</strong> • Best: <strong>${best}</strong>${crown}</p><button class="pill" onclick="startGame()">Play Again</button>`;
+    overlay.innerHTML=''; overlay.appendChild(msg);
+  }
+
+  function updateHUD(){
+    scoreEl.textContent=score; bestEl.textContent=best; livesEl.textContent=lives;
+  }
+
+  function startGame(){
+    reset(); sfx.start(); running=true; last=0; overlay.classList.add('hidden'); requestAnimationFrame(loop);
+  }
+
+  function togglePause(){ if(!running) return; paused=!paused; (paused?sfx.pause:sfx.start)(); btnPause.textContent=paused?'▶ Resume':'⏸ Pause'; overlay.classList.toggle('hidden',!paused); if(paused){ overlay.innerHTML='<div class="card"><h2>Paused</h2><p>Press <kbd>P</kbd> or click Resume to continue.</p></div>';} }
+  function toggleMute(){ muted=!muted; btnMute.textContent=muted?'🔇 Muted':'🔊 Sound'; btnMute.setAttribute('aria-pressed',muted); if(!muted) sfx.start(); }
+
+  btnStart.addEventListener('click',startGame);
+  btnPlayBig.addEventListener('click',startGame);
+  btnPause.addEventListener('click',togglePause);
+  btnMute.addEventListener('click',toggleMute);
+
+  // ===== Rendering helpers =====
+  function drawShip(x,y){
+    ctx.save(); ctx.translate(x,y);
+    // glow
+    ctx.shadowColor='#70f3ff55'; ctx.shadowBlur=10;
+    // body
+    ctx.fillStyle='#70f3ff';
+    ctx.beginPath(); ctx.moveTo(0,-16); ctx.lineTo(14,12); ctx.lineTo(-14,12); ctx.closePath(); ctx.fill();
+    // canopy
+    ctx.shadowBlur=0; ctx.fillStyle='#e8feff'; ctx.fillRect(-6,-4,12,8);
+    // thruster
+    const flam=Math.random()*6+6; ctx.fillStyle='#ffe66d'; ctx.fillRect(-3,12,6,flam);
+    ctx.restore();
+  }
+
+  function drawOrb(x,y,r,c1,c2){
+    const g=ctx.createRadialGradient(x,y,2,x,y,r);
+    g.addColorStop(0,c2); g.addColorStop(1,c1);
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+  }
+
+  function drawHaz(x,y,r,c1,c2){
+    ctx.save();
+    ctx.translate(x,y); ctx.rotate(performance.now()/300);
+    for(let i=0;i<6;i++){
+      ctx.rotate(Math.PI/3);
+      const grd=ctx.createLinearGradient(0,0,r,0); grd.addColorStop(0,c1); grd.addColorStop(1,c2);
+      ctx.fillStyle=grd; ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(r,4); ctx.lineTo(r,-4); ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function circleRectOverlap(cx,cy,cr, rx,ry,rw,rh){
+    // clamp circle center to rect
+    const nx= clamp(cx, rx, rx+rw); const ny= clamp(cy, ry, ry+rh);
+    const dx=cx-nx, dy=cy-ny; return (dx*dx+dy*dy) <= cr*cr;
+  }
+
+  function flash(color){
+    ctx.save(); ctx.fillStyle=color; ctx.fillRect(0,0,W,H); ctx.restore();
+  }
+
+  // Start screen focus for keyboard
+  window.addEventListener('load',()=>{ canvas.focus && canvas.focus(); });
+  </script>
+</body>
+</html>
